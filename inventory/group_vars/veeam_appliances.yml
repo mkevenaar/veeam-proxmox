@@ -1,0 +1,15 @@
+---
+# Storage ID and its directory must refer to the same ISO-capable storage.
+veeam_appliance_iso_storage: local
+veeam_appliance_iso_directory: /var/lib/vz/template/iso
+# An empty list preserves the stock ISO's time server.
+veeam_appliance_ntp_servers: []
+# Source URLs and SHA256 sums retained from the original deployment.
+# Only the original, unmodified ISO is cached; no ISO is distributed here.
+veeam_appliance_images:
+  vsa:
+    url: https://download2.veeam.com/VBR/v13/VeeamSoftwareAppliance_13.1.2.57_20261023.iso
+    checksum: C5A41B4E6EF2AC8282B43B3968009EEF88140C7664D40866945BDF95A425B369
+  via:
+    url: https://download2.veeam.com/VBR/v13/VeeamInfrastructureAppliance_13.1.2.57_20261023.iso
+    checksum: 4E5D3C8E4FC117D029DE24AAE32C18D29450387AE69C0C4F5DF1FB1CB97C7BC9

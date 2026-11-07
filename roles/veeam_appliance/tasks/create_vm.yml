@@ -1,0 +1,79 @@
+---
+- name: Ensure the Veeam resource pool exists
+  community.proxmox.proxmox_pool:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    poolid: "{{ virtual.proxmox.resource_group }}"
+
+- name: Initialize additional VM network devices
+  ansible.builtin.set_fact:
+    veeam_appliance_extra_net: {}
+
+- name: Build additional VM network devices
+  ansible.builtin.set_fact:
+    veeam_appliance_extra_net: >-
+      {{ veeam_appliance_extra_net | combine({('net' ~ (veeam_appliance_network_index + 1)):
+      'virtio=' ~ veeam_appliance_additional_macs[veeam_appliance_network_index] ~
+      ',bridge=' ~ item.bridge ~ ',firewall=1'}) }}
+  loop: "{{ virtual.proxmox.additional_networks | default([]) }}"
+  loop_control:
+    index_var: veeam_appliance_network_index
+
+- name: Create a VM with blank disks and the bootstrap ISO
+  vars:
+    veeam_appliance_vm_net:
+      net0: >-
+        virtio={{ veeam_appliance_primary_mac }},bridge={{ virtual.proxmox.network.bridge | default(proxmox_default.network.bridge) }},firewall=1
+  community.proxmox.proxmox_kvm:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    vmid: "{{ virtual.proxmox.vmid }}"
+    node: "{{ virtual.proxmox.host }}"
+    name: "{{ inventory_hostname }}"
+    pool: "{{ virtual.proxmox.resource_group }}"
+    bios: ovmf
+    machine: q35
+    efidisk0:
+      storage: "{{ virtual.proxmox.storage | default(proxmox_default.storage) }}"
+      format: raw
+      efitype: 4m
+      pre_enrolled_keys: false
+    cpu: host
+    cores: "{{ virtual.proxmox.cpu }}"
+    memory: "{{ virtual.proxmox.memory_mb }}"
+    balloon: 0
+    agent: "enabled=1"
+    ostype: l26
+    onboot: true
+    scsihw: virtio-scsi-pci
+    scsi:
+      scsi0: "{{ virtual.proxmox.storage | default(proxmox_default.storage) }}:{{ virtual.proxmox.disk_gb }},format=raw"
+    ide:
+      ide2: "{{ veeam_appliance_iso_volume }},media=cdrom"
+    net: "{{ veeam_appliance_vm_net | combine(veeam_appliance_extra_net | default({})) }}"
+    tags: "{{ virtual.proxmox.tags }}"
+    # Blank scsi0 falls through to CD-ROM; after install it boots the disk.
+    boot: order=scsi0;ide2
+  register: veeam_appliance_created
+
+- name: Stop if the VM ID was claimed during ISO preparation
+  ansible.builtin.assert:
+    that: veeam_appliance_created.changed
+    fail_msg: The VM ID appeared during preparation; its disks will not be modified.
+
+- name: Add blank data disks before the first boot
+  community.proxmox.proxmox_disk:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    vmid: "{{ virtual.proxmox.vmid }}"
+    disk: "scsi{{ veeam_appliance_disk_index + 1 }}"
+    size: "{{ item.size_gb }}"
+    storage: "{{ item.storage | default(virtual.proxmox.storage | default(proxmox_default.storage)) }}"
+    format: raw
+    state: present
+  loop: "{{ virtual.proxmox.additional_disks | default([]) }}"
+  loop_control:
+    index_var: veeam_appliance_disk_index

@@ -1,0 +1,4 @@
+network --bootproto=static --device={{ veeam_appliance_primary_mac }} --bindto=mac --activate --ip={{ virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipaddr('address') }} --netmask={{ virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipaddr('netmask') }} --gateway={{ virtual.proxmox.network.ip_config.gateway | default(proxmox_default.network.ip_config.gateway) }} --nameserver={{ virtual.proxmox.network.dns.servers | default(proxmox_default.network.dns.servers) | join(',') }} --hostname={{ inventory_hostname }}
+{% for network in virtual.proxmox.additional_networks | default([]) %}
+network --bootproto=static --device={{ veeam_appliance_additional_macs[loop.index0] }} --bindto=mac --activate --nodefroute --ip={{ network.ip_config.ipv4 | ansible.utils.ipaddr('address') }} --netmask={{ network.ip_config.ipv4 | ansible.utils.ipaddr('netmask') }}
+{% endfor %}

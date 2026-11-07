@@ -1,0 +1,15 @@
+---
+ansible_pri_domain: example.com
+proxmox:
+  api_host: pve01.example.com
+  api_user: "{{ proxmox_api_user | default('') }}"
+  api_password: "{{ proxmox_api_password | default('') }}"
+proxmox_default:
+  storage: local-lvm
+  network:
+    bridge: vmbr0
+    ip_config:
+      gateway: 192.0.2.1
+    dns:
+      servers:
+        - 192.0.2.53

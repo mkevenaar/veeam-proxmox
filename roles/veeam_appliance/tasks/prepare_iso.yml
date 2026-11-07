@@ -1,0 +1,227 @@
+---
+- name: Validate the 13.1 image source
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_asset.url is search('_13[.]1[.]')
+      - veeam_appliance_asset.checksum is match('^[a-fA-F0-9]{64}$')
+    fail_msg: Use a Veeam 13.1 ISO with its SHA256 checksum in veeam_appliance_images.
+
+- name: Validate the optional NTP server list
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_ntp_servers is sequence
+      - veeam_appliance_ntp_servers is not string
+      - veeam_appliance_ntp_servers is not mapping
+    fail_msg: Set veeam_appliance_ntp_servers to a list of NTP server addresses, or an empty list to keep the stock server.
+
+- name: Validate NTP server addresses are single answer-file values
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item is match('^[A-Za-z0-9:][A-Za-z0-9.:-]*\Z')
+    fail_msg: Each NTP server must be an IP address or hostname without spaces, schemes or answer-file separators.
+  loop: "{{ veeam_appliance_ntp_servers }}"
+
+- name: Validate bootstrap credentials without logging secrets
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_bootstrap.veeamadmin_password != veeam_appliance_bootstrap.veeamso_password
+      - veeam_appliance_bootstrap.veeamadmin_mfa_secret_key is match('^[A-Z2-7]{16}$')
+      - veeam_appliance_bootstrap.veeamso_mfa_secret_key is match('^[A-Z2-7]{16}$')
+      - >-
+        veeam_appliance_bootstrap.veeamso_recovery_token is
+        match('^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$')
+    fail_msg: Populate this host's veeam_appliance_bootstrap_credentials entry in your private secrets file.
+  no_log: true
+
+- name: Validate Veeam password requirements and single-line answer values
+  ansible.builtin.assert:
+    that:
+      - item | length >= 15
+      - item is search('[A-Z]')
+      - item is search('[a-z]')
+      - item is search('[0-9]')
+      - item is search('[^A-Za-z0-9]')
+      - item is not search('[A-Z]{5,}|[a-z]{5,}|[0-9]{5,}|[^A-Za-z0-9]{5,}')
+      - item is not search('[\x00-\x1f\x7f]')
+    quiet: true
+  loop:
+    - "{{ veeam_appliance_bootstrap.veeamadmin_password }}"
+    - "{{ veeam_appliance_bootstrap.veeamso_password }}"
+  no_log: true
+
+- name: Check xorriso is available on the controller
+  ansible.builtin.command: xorriso -version
+  changed_when: false
+
+- name: Create the stock image cache
+  ansible.builtin.file:
+    path: "{{ veeam_appliance_cache_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Download and verify the unmodified source ISO
+  ansible.builtin.get_url:
+    url: "{{ veeam_appliance_asset.url }}"
+    dest: "{{ veeam_appliance_cache_dir }}/{{ veeam_appliance_asset.url | basename }}"
+    checksum: "sha256:{{ veeam_appliance_asset.checksum | lower }}"
+    mode: "0600"
+    timeout: 120
+
+- name: Create a private temporary ISO build directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: veeam-appliance-
+  register: veeam_appliance_workdir
+
+- name: Extract only the selected stock kickstart and UEFI menu
+  ansible.builtin.command:
+    argv:
+      - xorriso
+      - -osirrox
+      - "on"
+      - -indev
+      - "{{ veeam_appliance_cache_dir }}/{{ veeam_appliance_asset.url | basename }}"
+      - -extract
+      - "/{{ veeam_appliance_variant.kickstart }}"
+      - "{{ veeam_appliance_workdir.path }}/kickstart.cfg"
+      - -extract
+      - /EFI/BOOT/grub.cfg
+      - "{{ veeam_appliance_workdir.path }}/grub.cfg"
+  changed_when: true
+
+- name: Make the extracted files private and writable
+  ansible.builtin.file:
+    path: "{{ veeam_appliance_workdir.path }}/{{ item }}"
+    mode: "0600"
+  loop:
+    - kickstart.cfg
+    - grub.cfg
+
+- name: Read the stock installer files for compatibility checks
+  ansible.builtin.slurp:
+    src: "{{ veeam_appliance_workdir.path }}/{{ item }}"
+  loop:
+    - kickstart.cfg
+    - grub.cfg
+  register: veeam_appliance_stock_files
+
+- name: Require known 13.1 installer anchors before changing any files
+  vars:
+    veeam_appliance_stock_ks: "{{ veeam_appliance_stock_files.results[0].content | b64decode }}"
+    veeam_appliance_stock_grub: "{{ veeam_appliance_stock_files.results[1].content | b64decode }}"
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_stock_ks is search('BUILD_ID="13[.]1[.]')
+      - veeam_appliance_stock_ks | regex_findall('(?m)^mkdir -p /var/log/veeam/$') | length == 1
+      - >-
+        veeam_appliance_stock_ks |
+        regex_findall('(?m)^find /etc/yum\.repos\.d/ -type f -not -name "\*veeam\*" -delete$') | length == 1
+      - veeam_appliance_stock_ks | regex_findall('(?m)^# post end$') | length == 1
+      - veeam_appliance_stock_ks | regex_findall('(?m)^network .*') | length == 1
+      - veeam_appliance_stock_ks | regex_findall('(?m)^timesource --ntp-server (\S+)') | length == 1
+      - ("submenu '" ~ veeam_appliance_submenu ~ "'") in veeam_appliance_stock_grub
+      - ("menuentry '" ~ veeam_appliance_menuentry ~ "'") in veeam_appliance_stock_grub
+      - >-
+        veeam_appliance_stock_grub | regex_findall('(?m)^\s*linuxefi [^\n]*:/' ~
+        veeam_appliance_variant.kickstart | regex_escape ~
+        veeam_appliance_kernel_suffix | regex_escape ~ ' quiet$') | length == 1
+    fail_msg: The source ISO layout has changed; review its kickstart and GRUB menu before deployment.
+
+- name: Preserve the source ISO's time server
+  ansible.builtin.set_fact:
+    veeam_appliance_stock_ntp: >-
+      {{ (veeam_appliance_stock_files.results[0].content | b64decode |
+      regex_findall('(?m)^timesource --ntp-server (\S+)'))[0] }}
+
+- name: Resolve the reference NtpServer parameter
+  ansible.builtin.set_fact:
+    veeam_appliance_effective_ntp_servers: >-
+      {{ veeam_appliance_ntp_servers if veeam_appliance_ntp_servers | length > 0 else [veeam_appliance_stock_ntp] }}
+
+- name: Set the requested hostname and static IP configuration
+  ansible.builtin.replace:
+    path: "{{ veeam_appliance_workdir.path }}/kickstart.cfg"
+    regexp: '^network .*'
+    replace: "{{ lookup('ansible.builtin.template', 'network.j2') | trim }}"
+
+- name: Disable the interactive initialization wizard at its documented anchor
+  ansible.builtin.blockinfile:
+    path: "{{ veeam_appliance_workdir.path }}/kickstart.cfg"
+    insertafter: '^mkdir -p /var/log/veeam/$'
+    marker: "# {mark} ANSIBLE VEEAM INITIALIZATION"
+    block: touch /etc/veeam/cockpit_auto_test_disable_init
+
+- name: Inject only the initial credentials and role bootstrap
+  ansible.builtin.blockinfile:
+    path: "{{ veeam_appliance_workdir.path }}/kickstart.cfg"
+    insertafter: '^find /etc/yum\.repos\.d/ -type f -not -name "\*veeam\*" -delete$'
+    marker: "# {mark} ANSIBLE VEEAM BOOTSTRAP"
+    block: "{{ lookup('ansible.builtin.template', 'bootstrap.j2') }}"
+  no_log: true
+  diff: false
+
+- name: Select the correct fresh installation entry
+  ansible.builtin.lineinfile:
+    path: "{{ veeam_appliance_workdir.path }}/grub.cfg"
+    regexp: '^set default='
+    line: 'set default="{{ veeam_appliance_submenu }}>{{ veeam_appliance_menuentry }}"'
+
+- name: Set an unattended boot menu timeout
+  ansible.builtin.lineinfile:
+    path: "{{ veeam_appliance_workdir.path }}/grub.cfg"
+    regexp: '^set timeout='
+    line: 'set timeout={{ veeam_appliance_grub_timeout }}'
+
+- name: Apply the reference unattended installer boot arguments
+  vars:
+    veeam_appliance_grub_pattern: >-
+      {{ '^(.*LABEL=VeeamJeOS:/' ~ veeam_appliance_variant.kickstart | regex_escape ~ '.*)$'
+      if veeam_appliance_type == 'lhr' else
+      '^(.*inst.ks=hd:LABEL=VeeamSA:/' ~ veeam_appliance_variant.kickstart | regex_escape ~ ' quiet.*)$' }}
+  ansible.builtin.replace:
+    path: "{{ veeam_appliance_workdir.path }}/grub.cfg"
+    regexp: "{{ veeam_appliance_grub_pattern }}"
+    replace: '\1 inst.assumeyes'
+
+- name: Copy the source ISO before applying the reference ISO commit sequence
+  ansible.builtin.command:
+    argv:
+      - cp
+      - --reflink=auto
+      - --
+      - "{{ veeam_appliance_cache_dir }}/{{ veeam_appliance_asset.url | basename }}"
+      - "{{ veeam_appliance_workdir.path }}/{{ veeam_appliance_iso_filename }}"
+  changed_when: true
+
+- name: Apply the reference xorriso remove and map operations
+  ansible.builtin.command:
+    argv: >-
+      {{ ['xorriso', '-dev', veeam_appliance_workdir.path ~ '/' ~ veeam_appliance_iso_filename,
+      '-boot_image', 'any', 'replay', item.operation, item.source] +
+      ([item.destination] if item.destination is defined else []) }}
+  loop:
+    - operation: -rm
+      source: "/{{ veeam_appliance_variant.kickstart }}"
+    - operation: -map
+      source: "{{ veeam_appliance_workdir.path }}/kickstart.cfg"
+      destination: "/{{ veeam_appliance_variant.kickstart }}"
+    - operation: -rm
+      source: /EFI/BOOT/grub.cfg
+    - operation: -map
+      source: "{{ veeam_appliance_workdir.path }}/grub.cfg"
+      destination: /EFI/BOOT/grub.cfg
+  changed_when: true
+
+- name: Restrict custom ISO permissions
+  ansible.builtin.file:
+    path: "{{ veeam_appliance_workdir.path }}/{{ veeam_appliance_iso_filename }}"
+    mode: "0600"
+
+- name: Upload the custom ISO to the target Proxmox ISO storage
+  ansible.builtin.copy:
+    src: "{{ veeam_appliance_workdir.path }}/{{ veeam_appliance_iso_filename }}"
+    dest: "{{ veeam_appliance_iso_directory }}/{{ veeam_appliance_iso_filename }}"
+    mode: "0600"
+  delegate_to: "{{ veeam_appliance_proxmox_host }}"
+  become: true

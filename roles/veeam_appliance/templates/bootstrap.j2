@@ -1,0 +1,76 @@
+{# Get-VeeamHostConfigBlock from BaptisteTellier/autodeploy (MIT).
+   https://github.com/BaptisteTellier/autodeploy/blob/main/autodeploy.ps1
+   See files/autodeploy-LICENSE. Keep the generated script and service in sync. #}
+log 'starting Veeam Host Manager configuration'
+###############################################################################
+# Automatic Host Manager configuration file
+###############################################################################
+cat << 'EOF' >> /etc/veeam/vbr_init.cfg
+veeamadmin.password={{ veeam_appliance_bootstrap.veeamadmin_password }}
+veeamadmin.mfaSecretKey={{ veeam_appliance_bootstrap.veeamadmin_mfa_secret_key }}
+veeamadmin.isMfaEnabled=true
+veeamso.password={{ veeam_appliance_bootstrap.veeamso_password }}
+veeamso.mfaSecretKey={{ veeam_appliance_bootstrap.veeamso_mfa_secret_key }}
+veeamso.isMfaEnabled=true
+veeamso.recoveryToken={{ veeam_appliance_bootstrap.veeamso_recovery_token }}
+veeamso.isEnabled=true
+ntp.servers={{ veeam_appliance_effective_ntp_servers | join(';') }}
+ntp.runSync=true
+{% if veeam_appliance_type == 'vsa' %}
+externalManagersInstallation.enabled=false
+externalManagersInstallation.timeout=3600
+highAvailability.enabled=false
+highAvailability.timeout=3600
+{% endif %}
+{% if veeam_appliance_type == 'lhr' %}
+applianceRole.role=veeam-lhr
+{% endif %}
+vbr_control.runInitIso=true
+vbr_control.runStart=true
+EOF
+###############################################################################
+#  Automatic Host Manager configuration TRIGGER AFTER REBOOT
+###############################################################################
+log 'starting /etc/veeam/veeam-init.sh'
+cat << 'EOF' >> /etc/veeam/veeam-init.sh
+#!/bin/bash
+set -eE -u -o pipefail
+# Configuration logging
+exec > >(tee -a '/var/log/veeam_init.log') 2>&1
+echo 'Applying initial Veeam configuration...'
+/opt/veeam/hostmanager/veeamhostmanager --apply_init_config /etc/veeam/vbr_init.cfg
+echo 'Disabling veeam-init service...'
+systemctl disable veeam-init
+echo 'OK : Service disabled'
+echo 'removing offline repo /tmp/offline_repo if exists'
+rm /tmp/offline_repo -rf
+echo 'Restarting getty services...'
+systemctl restart getty@tty1.service
+systemctl restart getty@tty2.service
+systemctl restart getty@tty3.service
+systemctl restart getty@tty4.service
+systemctl restart getty@tty5.service
+echo 'OK : Getty services restarted'
+echo '==========================================='
+echo 'Veeam Appliance Initialization Completed Successfully'
+echo '==========================================='
+echo 'All logs consolidated in: /var/log/veeam_init.log'
+echo '==========================================='
+EOF
+log 'end of /etc/veeam/veeam-init.sh'
+chmod +x /etc/veeam/veeam-init.sh
+log 'creation of /etc/systemd/system/veeam-init.service'
+# Create systemd service
+cat << EOF >> /etc/systemd/system/veeam-init.service
+[Unit]
+Description=One-shot daemon to run /opt/veeam/hostmanager/veeamhostmanager at next boot
+[Service]
+Type=oneshot
+ExecStart=/etc/veeam/veeam-init.sh
+RemainAfterExit=no
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl enable veeam-init.service
+log 'Veeam Host Manager configuration completed'
+log 'end of log /var/log/appliance-installation-logs/post-install.log'

@@ -1,0 +1,16 @@
+---
+virtual:
+  proxmox:
+    host: pve01
+    vmid: 1001
+    resource_group: Veeam
+    cpu: 8
+    memory_mb: 24576
+    disk_gb: 256
+    additional_disks:
+      - size_gb: 256
+    network:
+      ip_config:
+        ipv4: 192.0.2.101/24
+    tags:
+      - veeam

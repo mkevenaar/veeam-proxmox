@@ -1,0 +1,14 @@
+.ansible/
+.cache/
+.venv/
+__pycache__/
+*.retry
+*.iso
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+.env*
+.vault*
+secrets*.yml
+!secrets.example.yml

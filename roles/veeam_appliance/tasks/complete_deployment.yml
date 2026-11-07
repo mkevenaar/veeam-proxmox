@@ -1,0 +1,112 @@
+---
+- name: Wait for the installed guest agent to report the expected IPv4 address
+  community.proxmox.proxmox_vm_info:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    vmid: "{{ virtual.proxmox.vmid }}"
+    node: "{{ virtual.proxmox.host }}"
+    type: qemu
+    network: true
+  register: veeam_appliance_installed
+  changed_when: false
+  retries: "{{ (veeam_appliance_deployment_timeout / veeam_appliance_wait_delay) | round(0, 'ceil') | int }}"
+  delay: "{{ veeam_appliance_wait_delay }}"
+  until:
+    - veeam_appliance_installed is succeeded
+    - veeam_appliance_installed.proxmox_vms | default([]) | length == 1
+    - >-
+      (virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipv4('address')) in
+      (veeam_appliance_installed.proxmox_vms[0].network | default([]) |
+      map(attribute='ip-addresses', default=[]) | flatten |
+      map(attribute='ip-address') | list)
+
+- name: Wait for the Veeam Host Management HTTPS interface
+  ansible.builtin.uri:
+    url: "https://{{ virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipv4('address') }}:10443/"
+    method: GET
+    status_code: 200
+    return_content: true
+    validate_certs: false
+    use_proxy: false
+    use_netrc: false
+    timeout: 10
+  register: veeam_appliance_management
+  changed_when: false
+  retries: "{{ (veeam_appliance_deployment_timeout / veeam_appliance_wait_delay) | round(0, 'ceil') | int }}"
+  delay: "{{ veeam_appliance_wait_delay }}"
+  until:
+    - veeam_appliance_management is succeeded
+    - veeam_appliance_management.status | default(0) == 200
+    - "'<title>Veeam Host Management</title>' in (veeam_appliance_management.content | default(''))"
+
+- name: Wait for the appliance HTTPS service
+  ansible.builtin.wait_for:
+    host: "{{ virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipv4('address') }}"
+    port: 443
+    state: started
+    connect_timeout: 5
+    sleep: "{{ veeam_appliance_wait_delay }}"
+    timeout: "{{ veeam_appliance_deployment_timeout }}"
+
+- name: Read the current CD-ROM configuration before ejecting installation media
+  community.proxmox.proxmox_vm_info:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    vmid: "{{ virtual.proxmox.vmid }}"
+    config: current
+  register: veeam_appliance_media_before
+
+- name: Only eject this appliance's bootstrap ISO
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_media_before.proxmox_vms | length == 1
+      - >-
+        (veeam_appliance_media_before.proxmox_vms[0].config.ide2 | default('none')).split(',')[0]
+        in ['none', veeam_appliance_iso_volume]
+    fail_msg: The CD-ROM contains unexpected media; it and the credential-bearing ISO have been retained.
+
+- name: Eject the credential-bearing ISO after appliance readiness checks pass
+  community.proxmox.proxmox_disk:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    vmid: "{{ virtual.proxmox.vmid }}"
+    disk: ide2
+    media: cdrom
+    iso_image: none
+    create: disabled
+    state: present
+  when: >-
+    (veeam_appliance_media_before.proxmox_vms[0].config.ide2 | default('none')).split(',')[0]
+    == veeam_appliance_iso_volume
+
+- name: Verify the bootstrap ISO is no longer attached to the running VM
+  community.proxmox.proxmox_vm_info:
+    api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+    api_user: "{{ proxmox.api_user }}"
+    api_password: "{{ proxmox.api_password }}"
+    vmid: "{{ virtual.proxmox.vmid }}"
+    config: current
+  register: veeam_appliance_media_after
+
+- name: Require confirmed ISO ejection before deleting credential material
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_media_after.proxmox_vms | length == 1
+      - veeam_appliance_iso_volume not in (veeam_appliance_media_after.proxmox_vms[0].config | to_json)
+    fail_msg: Proxmox still reports the bootstrap ISO as attached; the ISO has been retained.
+
+- name: Delete the credential-bearing ISO from Proxmox storage
+  ansible.builtin.file:
+    path: "{{ veeam_appliance_iso_directory }}/{{ veeam_appliance_iso_filename }}"
+    state: absent
+  delegate_to: "{{ veeam_appliance_proxmox_host }}"
+  become: true
+
+- name: Report appliance readiness and installation media cleanup
+  ansible.builtin.debug:
+    msg: >-
+      VM {{ virtual.proxmox.vmid }} reports its configured IP and its management and appliance HTTPS services are reachable.
+      The bootstrap ISO has been ejected and deleted from Proxmox storage.

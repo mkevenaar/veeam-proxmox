@@ -1,0 +1,29 @@
+---
+veeam_appliance_cache_dir: "{{ playbook_dir }}/.cache/veeam_appliance"
+veeam_appliance_iso_storage: local
+veeam_appliance_iso_directory: /var/lib/vz/template/iso
+veeam_appliance_grub_timeout: 10
+veeam_appliance_single_disk: false
+veeam_appliance_deployment_timeout: 7200
+veeam_appliance_wait_delay: 15
+# Empty preserves the stock ISO's time server; otherwise uses autodeploy's NtpServer option.
+veeam_appliance_ntp_servers: []
+veeam_appliance_variants:
+  vsa:
+    min_disk_gb: 240
+    source_asset: vsa
+    kickstart: vbr-ks.cfg
+    submenu: Veeam Backup & Replication
+    menuentry: Install - fresh install, wipes everything (including local backups)
+  vem:
+    min_disk_gb: 240
+    source_asset: vsa
+    kickstart: vbem-ks.cfg
+    submenu: Veeam Backup Enterprise Manager
+    menuentry: Install - fresh install, wipes everything
+  lhr:
+    min_disk_gb: 120
+    source_asset: via
+    kickstart: proxy-ks.cfg
+    submenu: Standard (Multi-Disk) Deployment
+    menuentry: Install - fresh install, wipes everything (including local backups)

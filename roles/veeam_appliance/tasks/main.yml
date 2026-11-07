@@ -1,0 +1,117 @@
+---
+- name: Validate Proxmox API credentials were supplied
+  ansible.builtin.assert:
+    that:
+      - proxmox.api_user | default('') | length > 0
+      - proxmox.api_password | default('') | length > 0
+    fail_msg: Supply your private secrets file with --extra-vars @secrets.yml and --ask-vault-pass.
+  no_log: true
+
+- name: Validate Veeam VM definition
+  ansible.builtin.assert:
+    that:
+      - veeam_appliance_type | default('') in veeam_appliance_variants
+      - virtual.proxmox.vmid | int > 0
+      - virtual.proxmox.host | length > 0
+      - virtual.proxmox.disk_gb | int >= veeam_appliance_variants[veeam_appliance_type].min_disk_gb
+      - veeam_appliance_single_disk or (virtual.proxmox.additional_disks | default([]) | length > 0)
+      - not veeam_appliance_single_disk or veeam_appliance_type == 'lhr'
+      - not veeam_appliance_single_disk or (virtual.proxmox.additional_disks | default([]) | length == 0)
+      - (virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipv4('address')) != false
+      - "'/' in virtual.proxmox.network.ip_config.ipv4"
+      - inventory_hostname is match('^[a-zA-Z0-9][a-zA-Z0-9.-]+$')
+      - veeam_appliance_deployment_timeout | int > 0
+      - veeam_appliance_wait_delay | int > 0
+    fail_msg: Define the appliance type, Proxmox VM metadata, disks and IPv4 CIDR first.
+
+- name: Validate data disks meet the stock installer's minimum size
+  ansible.builtin.assert:
+    that:
+      - item.size_gb | int >= veeam_appliance_variants[veeam_appliance_type].min_disk_gb
+    fail_msg: Each data disk must meet the minimum size for this appliance type.
+  loop: "{{ virtual.proxmox.additional_disks | default([]) }}"
+
+- name: Resolve deterministic MAC addresses for installer interface matching
+  ansible.builtin.set_fact:
+    veeam_appliance_primary_mac: "02:{{ ((inventory_hostname ~ ':0') | hash('sha256') | regex_findall('..'))[:5] | join(':') }}"
+    veeam_appliance_additional_macs: []
+
+- name: Resolve additional interface MAC addresses
+  ansible.builtin.set_fact:
+    veeam_appliance_additional_macs: >-
+      {{ veeam_appliance_additional_macs +
+      ['02:' ~ (((inventory_hostname ~ ':' ~ (veeam_appliance_network_index + 1)) |
+      hash('sha256') | regex_findall('..'))[:5] | join(':'))] }}
+  loop: "{{ virtual.proxmox.additional_networks | default([]) }}"
+  loop_control:
+    index_var: veeam_appliance_network_index
+
+- name: Validate additional IPv4 interface definitions
+  ansible.builtin.assert:
+    that:
+      - item.bridge | length > 0
+      - (item.ip_config.ipv4 | ansible.utils.ipv4('address')) != false
+      - "'/' in item.ip_config.ipv4"
+  loop: "{{ virtual.proxmox.additional_networks | default([]) }}"
+
+- name: Deploy appliance using the controller and Proxmox host
+  delegate_to: localhost
+  vars:
+    veeam_appliance_variant: "{{ veeam_appliance_variants[veeam_appliance_type] }}"
+    veeam_appliance_submenu: "{{ 'Single-Disk Deployment' if veeam_appliance_single_disk else veeam_appliance_variant.submenu }}"
+    veeam_appliance_menuentry: >-
+      {{ 'Install - fresh install, wipes everything on all devices' if veeam_appliance_single_disk else veeam_appliance_variant.menuentry }}
+    veeam_appliance_kernel_suffix: "{{ ' inst.vsingledisk' if veeam_appliance_single_disk else '' }}"
+    veeam_appliance_asset: "{{ veeam_appliance_images[veeam_appliance_variant.source_asset] }}"
+    veeam_appliance_proxmox_host: >-
+      {{ virtual.proxmox.host if '.' in virtual.proxmox.host else virtual.proxmox.host ~ '.' ~ ansible_pri_domain }}
+    veeam_appliance_iso_filename: "{{ inventory_hostname }}-bootstrap.iso"
+    veeam_appliance_iso_volume: "{{ veeam_appliance_iso_storage }}:iso/{{ veeam_appliance_iso_filename }}"
+    veeam_appliance_bootstrap: "{{ (veeam_appliance_bootstrap_credentials | default({})).get(inventory_hostname, {}) }}"
+  block:
+    - name: Find an existing VM before preparing installation media
+      community.proxmox.proxmox_vm_info:
+        api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+        api_user: "{{ proxmox.api_user }}"
+        api_password: "{{ proxmox.api_password }}"
+        vmid: "{{ virtual.proxmox.vmid }}"
+        config: current
+      register: veeam_appliance_existing
+
+    - name: Reject a VM ID belonging to another machine
+      ansible.builtin.assert:
+        that:
+          - veeam_appliance_existing.proxmox_vms | length == 0 or
+            (veeam_appliance_existing.proxmox_vms[0].name == inventory_hostname and
+            veeam_appliance_existing.proxmox_vms[0].type == 'qemu' and
+            veeam_appliance_existing.proxmox_vms[0].node == virtual.proxmox.host)
+        fail_msg: This VM ID already exists with another name or on another Proxmox node.
+
+    - name: Build media and create a new appliance
+      when: veeam_appliance_existing.proxmox_vms | length == 0
+      block:
+        - name: Prepare credential-bearing installation ISO
+          ansible.builtin.include_tasks: prepare_iso.yml
+
+        - name: Create the ISO-backed VM
+          ansible.builtin.include_tasks: create_vm.yml
+
+      always:
+        - name: Remove temporary controller files including credentials and custom ISO
+          ansible.builtin.file:
+            path: "{{ veeam_appliance_workdir.path }}"
+            state: absent
+          when: veeam_appliance_workdir.path is defined
+
+    - name: Start the appliance
+      community.proxmox.proxmox_kvm:
+        api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
+        api_user: "{{ proxmox.api_user }}"
+        api_password: "{{ proxmox.api_password }}"
+        vmid: "{{ virtual.proxmox.vmid }}"
+        node: "{{ virtual.proxmox.host }}"
+        state: started
+        timeout: 300
+
+    - name: Wait for deployment and remove credential-bearing installation media
+      ansible.builtin.include_tasks: complete_deployment.yml
