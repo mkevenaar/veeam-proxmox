@@ -24,7 +24,7 @@ jobs:
       ANSIBLE_NOCOLOR: "1"
     steps:
       - name: Check out the pull request
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
