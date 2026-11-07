@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
     env:
       ANSIBLE_COLLECTIONS_PATH: ${{ github.workspace }}/.ansible/collections
-      ANSIBLE_LOCAL_TEMP: ${{ runner.temp }}/ansible
+      ANSIBLE_LOCAL_TEMP: ${{ github.workspace }}/.ansible/tmp
       ANSIBLE_NOCOLOR: "1"
     steps:
       - name: Check out the pull request
