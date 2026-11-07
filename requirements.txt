@@ -1,4 +1,4 @@
-ansible-core==2.20.2
+ansible-core==2.22.0
 netaddr>=1.0,<2
 proxmoxer>=2.2,<3
 requests>=2.31,<3
