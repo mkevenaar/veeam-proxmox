@@ -102,13 +102,18 @@ class OfflineTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory(prefix="veeam-tests-") as directory:
             directory = Path(directory)
+            # Load the real defaults at role precedence without deployment tasks.
+            # vars_files would override the inventory's appliance settings.
+            defaults_role = directory / "role_defaults"
+            defaults_role.mkdir()
+            (defaults_role / "defaults").symlink_to(ROLE / "defaults", target_is_directory=True)
             output = directory / "result.json"
             play = [{
                 "name": "Offline regression test",
                 "hosts": host,
                 "connection": "local",
                 "gather_facts": False,
-                "vars_files": [str(ROLE / "defaults" / "main.yml")],
+                "roles": [str(defaults_role)],
                 "vars": variables,
                 "tasks": tasks + [{
                     "name": "Export rendered configuration",
@@ -213,6 +218,25 @@ class OfflineTests(unittest.TestCase):
         self.assertIn("proxmox_vms", returns)
         self.assertEqual(returns["proxmox_vms"]["type"], "list")
         self.assertEqual(returns["proxmox_vms"]["elements"], "dict")
+
+    def test_role_defaults_respect_inventory_and_extra_vars(self):
+        tasks = [{
+            "name": "Export resolved role settings",
+            "ansible.builtin.set_fact": {
+                "test_result": {
+                    "single_disk": "{{ veeam_appliance_single_disk }}",
+                    "grub_timeout": "{{ veeam_appliance_grub_timeout }}",
+                },
+            },
+        }]
+        for host, overrides, single_disk in (
+            (HOSTS[0], {}, False),
+            (HOSTS[2], {}, True),
+            (HOSTS[2], {"veeam_appliance_single_disk": False}, False),
+        ):
+            with self.subTest(host=host, overrides=overrides):
+                result = self.run_play(tasks, host=host, overrides=overrides)
+                self.assertEqual(result, {"single_disk": single_disk, "grub_timeout": 10})
 
     def test_example_appliances_render_and_match_installed_module_interfaces(self):
         for index, host in enumerate(HOSTS, start=101):
