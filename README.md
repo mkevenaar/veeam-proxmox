@@ -147,6 +147,33 @@ use mode `0700`. Treat any retained installation media as private material.
 
 ## Validation
 
+The `Tests` GitHub Actions workflow runs on every pull request (including
+Renovate updates), push, and manual dispatch. It installs Python dependencies
+from `requirements.txt` and collections from `requirements.yml` in that revision
+using Python 3.14. No GitHub secrets or Proxmox access are required.
+
+The offline suite checks all role task files, including dynamic includes; runs
+the role's input validation; renders the real network and bootstrap templates
+for VSA, VEM, and LHR; and validates rendered Proxmox module arguments against
+the installed collection's documented types, required parameters, and choices.
+It also exercises optional disks and interfaces and rejects invalid input.
+Bootstrap scripts receive a shell syntax check without being executed.
+
+Run the same checks on a Linux controller after installing both requirements
+files as described above:
+
+```sh
+ansible-playbook veeam.yml --syntax-check
+python -m unittest discover -s tests -v
+```
+
+These checks catch dependency and template incompatibilities without downloading
+Veeam ISOs or creating VMs. Actual Proxmox API behavior, ISO booting, and Veeam
+installation still require a deployment test against a disposable VM. Review
+major dependency upgrades with those limitations in mind. To require CI before
+merging, add `Ansible compatibility` as a required status check in the branch
+ruleset.
+
 Run the static checks from this directory after installing the development
 tools into your environment:
 
