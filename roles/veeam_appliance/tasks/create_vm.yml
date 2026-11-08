@@ -4,6 +4,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     poolid: "{{ virtual.proxmox.resource_group }}"
 
 - name: Initialize additional VM network devices
@@ -29,6 +30,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     vmid: "{{ virtual.proxmox.vmid }}"
     node: "{{ virtual.proxmox.host }}"
     name: "{{ inventory_hostname }}"
@@ -68,6 +70,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     vmid: "{{ virtual.proxmox.vmid }}"
     disk: "scsi{{ veeam_appliance_disk_index + 1 }}"
     size: "{{ item.size_gb }}"

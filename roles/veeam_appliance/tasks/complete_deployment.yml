@@ -4,6 +4,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     vmid: "{{ virtual.proxmox.vmid }}"
     node: "{{ virtual.proxmox.host }}"
     type: qemu
@@ -54,6 +55,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     vmid: "{{ virtual.proxmox.vmid }}"
     config: current
   register: veeam_appliance_media_before
@@ -72,6 +74,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     vmid: "{{ virtual.proxmox.vmid }}"
     disk: ide2
     media: cdrom
@@ -87,6 +90,7 @@
     api_host: "{{ virtual.proxmox.api_host | default(proxmox.api_host) }}"
     api_user: "{{ proxmox.api_user }}"
     api_password: "{{ proxmox.api_password }}"
+    validate_certs: "{{ veeam_appliance_proxmox_validate_certs | bool }}"
     vmid: "{{ virtual.proxmox.vmid }}"
     config: current
   register: veeam_appliance_media_after

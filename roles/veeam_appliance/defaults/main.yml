@@ -1,4 +1,5 @@
 ---
+veeam_appliance_proxmox_validate_certs: true
 veeam_appliance_cache_dir: "{{ playbook_dir }}/.cache/veeam_appliance"
 veeam_appliance_iso_storage: local
 veeam_appliance_iso_directory: /var/lib/vz/template/iso

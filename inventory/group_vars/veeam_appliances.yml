@@ -1,4 +1,6 @@
 ---
+# Set to false to allow untrusted certificates for the Proxmox API.
+veeam_appliance_proxmox_validate_certs: true
 # Storage ID and its directory must refer to the same ISO-capable storage.
 veeam_appliance_iso_storage: local
 veeam_appliance_iso_directory: /var/lib/vz/template/iso
