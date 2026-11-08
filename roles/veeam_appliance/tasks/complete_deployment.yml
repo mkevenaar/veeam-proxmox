@@ -8,6 +8,8 @@
     vmid: "{{ virtual.proxmox.vmid }}"
     node: "{{ virtual.proxmox.host }}"
     type: qemu
+    # In community.proxmox 2.1.0, network retrieval requires config retrieval.
+    config: current
     network: true
   register: veeam_appliance_installed
   changed_when: false

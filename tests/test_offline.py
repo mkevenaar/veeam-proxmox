@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -218,6 +219,40 @@ class OfflineTests(unittest.TestCase):
         self.assertIn("proxmox_vms", returns)
         self.assertEqual(returns["proxmox_vms"]["type"], "list")
         self.assertEqual(returns["proxmox_vms"]["elements"], "dict")
+
+    def test_guest_agent_query_retrieves_network_from_installed_collection(self):
+        from ansible.plugins.loader import init_plugin_loader
+
+        init_plugin_loader()
+        from ansible_collections.community.proxmox.plugins.modules import proxmox_vm_info
+
+        task = next(task for task in read_yaml(ROLE / "tasks" / "complete_deployment.yml")
+                    if task.get("register") == "veeam_appliance_installed")
+        args = task["community.proxmox.proxmox_vm_info"]
+        defaults = proxmox_vm_info.module_args()
+        vm = {"vmid": 1001, "node": "pve01", "type": "qemu", "status": "running"}
+        interfaces = [{
+            "name": "eth0",
+            "ip-addresses": [{"ip-address": "192.0.2.101", "ip-address-type": "ipv4", "prefix": 24}],
+        }]
+        # Exercise the real collection against a fake API: valid module arguments
+        # alone do not guarantee that the network endpoint is actually queried.
+        api = Mock()
+        qemu = api.nodes.return_value.qemu
+        qemu.return_value.get.return_value = [vm]
+        qemu.return_value.config.return_value.get.return_value = {"agent": "enabled=1"}
+        qemu.return_value.agent.return_value.get.return_value = {"result": interfaces}
+        module = Mock()
+        module.fail_json.side_effect = AssertionError
+        with patch.object(proxmox_vm_info.ProxmoxVmInfoAnsible, "_connect", return_value=api):
+            client = proxmox_vm_info.ProxmoxVmInfoAnsible(module)
+        result = client.get_vms_from_nodes(
+            {vm["vmid"]: vm.copy()}, args["type"],
+            config=args.get("config", defaults["config"]["default"]),
+            network=args.get("network", defaults["network"]["default"]),
+        )
+        self.assertEqual(result[1001].get("network"), interfaces)
+        qemu.return_value.agent.assert_called_once_with("network-get-interfaces")
 
     def test_role_defaults_respect_inventory_and_extra_vars(self):
         tasks = [{
