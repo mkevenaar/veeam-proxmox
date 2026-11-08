@@ -12,6 +12,7 @@ deployment, cleanup behavior, and limitations.
 | `veeam_appliance_images` | Stock `vsa` and `via` ISO URLs and SHA256 sums |
 | `veeam_appliance_bootstrap_credentials` | Private credentials per host |
 | `proxmox` | API connection: `api_host`, `api_user`, `api_password` |
+| `veeam_appliance_proxmox_validate_certs` | Verify Proxmox API TLS certificates; default `true` |
 | `proxmox_default` | Disk storage and network defaults |
 | `ansible_pri_domain` | DNS suffix for SSH to short Proxmox node names |
 | `virtual.proxmox` | VM resources and network settings; see host examples |
@@ -48,4 +49,4 @@ Defining an additional network does not configure Veeam HA. Clear
 
 The stock installer controls partitioning, hardening, timezone, and package
 selection. This role adds no monitoring agents or other application software.
-The source bootstrap attribution is in `files/autodeploy-LICENSE`.
+This role is based on the autodeploy work by [Baptiste Tellier](https://github.com/BaptisteTellier/autodeploy)

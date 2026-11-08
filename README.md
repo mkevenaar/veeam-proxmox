@@ -21,7 +21,7 @@ expects backup storage to be attached and configured after installation.
 
 ## Requirements
 
-- A Linux controller with Python 3.12 or later, `venv`, and `xorriso`.
+- A Linux controller with Python 3.13 or later, `venv`, and `xorriso`.
 - Existing Proxmox nodes with VM disk storage and ISO-capable directory storage.
 - Proxmox API access on TCP `8006`, plus SSH access to nodes as `root` using your
   own SSH key. Trust the node SSH host keys before running the playbook.
@@ -66,6 +66,15 @@ Set `virtual.proxmox.api_host` per VM if the cluster API endpoint needs an
 override. Additional interfaces and disks are optional role inputs documented
 in [the role README](roles/veeam_appliance/README.md).
 
+Proxmox API TLS certificates are verified by default. To allow self-signed or
+otherwise untrusted certificates, set `veeam_appliance_proxmox_validate_certs: false`
+in `inventory/group_vars/veeam_appliances.yml`, or pass the flag when deploying:
+
+```sh
+ansible-playbook veeam.yml --extra-vars @secrets.yml --ask-vault-pass \
+  --extra-vars veeam_appliance_proxmox_validate_certs=false
+```
+
 ## Supply your own secrets
 
 All credential fields in `secrets.example.yml` are empty. The project includes
@@ -80,9 +89,13 @@ install -m 600 secrets.example.yml secrets.yml
 
 Edit `secrets.yml` locally before encrypting it:
 
-- Set `proxmox_api_user` to your Proxmox API account and `proxmox_api_password`
-  to its password. The account needs access to inspect VMs, manage pools, and
-  create, start, and configure VMs and disks on the selected nodes and storage.
+- Set `proxmox_api_user` to your full Proxmox API username, including its
+  authentication realm: for example, `root@pam` for the host's Linux root
+  account, or `automation@pve` for a Proxmox VE realm account. The realm suffix
+  is required; using just `root` causes authentication to fail. Set
+  `proxmox_api_password` to that account's password. The account needs access
+  to inspect VMs, manage pools, and create, start, and configure VMs and disks
+  on the selected nodes and storage.
 - Set different `veeamadmin_password` and `veeamso_password` values per host.
   Each must have at least 15 characters, uppercase, lowercase, a number, and a
   special character. No character class may appear five times consecutively.
@@ -188,8 +201,6 @@ Syntax, inventory, and lint checks do not deploy appliances or contact Proxmox.
 ## License and attribution
 
 This extraction retains the source project's [MIT license](LICENSE).
-The appliance bootstrap template derives from Baptiste Tellier's
-[autodeploy](https://github.com/BaptisteTellier/autodeploy) project; its MIT
-notice is retained in
-[autodeploy-LICENSE](roles/veeam_appliance/files/autodeploy-LICENSE).
+The appliance bootstrap template's upstream attribution is documented in
+[the role README](roles/veeam_appliance/README.md).
 Veeam installation media remains subject to Veeam's own license terms.
