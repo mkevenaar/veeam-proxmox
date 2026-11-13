@@ -130,10 +130,11 @@ is not a deployment simulation.
 
 ## Completion and reruns
 
-The role uses UEFI, Q35, VirtIO SCSI, and deterministic MAC addresses. VSA and
-VEM use their stock multi-disk installers. The LHR example selects VIA's
-single-disk installer. Fresh installation formats its visible installation
-disks; attach external backup storage after installation.
+The role uses UEFI, Q35, TPM 2.0, VirtIO SCSI, and deterministic MAC addresses.
+Each new VM's TPM state is stored on its configured disk storage. VSA and VEM
+use their stock multi-disk installers. The LHR example selects VIA's single-disk
+installer. Fresh installation formats its visible installation disks; attach
+external backup storage after installation.
 
 Existing VMs with the expected ID, name, and node keep their disks and
 configuration. A conflicting VM ID fails. Reruns start the existing VM and

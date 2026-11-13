@@ -42,6 +42,9 @@
       format: raw
       efitype: 4m
       pre_enrolled_keys: false
+    tpmstate0:
+      storage: "{{ virtual.proxmox.storage | default(proxmox_default.storage) }}"
+      version: "2.0"
     cpu: host
     cores: "{{ virtual.proxmox.cpu }}"
     memory: "{{ virtual.proxmox.memory_mb }}"
