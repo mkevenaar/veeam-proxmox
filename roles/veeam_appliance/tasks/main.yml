@@ -7,6 +7,11 @@
     fail_msg: Supply your private secrets file with --extra-vars @secrets.yml and --ask-vault-pass.
   no_log: true
 
+- name: Validate the requested Veeam release
+  ansible.builtin.assert:
+    that: (veeam_appliance_version | string) in veeam_appliance_installers
+    fail_msg: "Set veeam_appliance_version to one of {{ veeam_appliance_installers | join(', ') }}."
+
 - name: Validate Veeam VM definition
   ansible.builtin.assert:
     that:
@@ -57,16 +62,23 @@
 - name: Deploy appliance using the controller and Proxmox host
   delegate_to: localhost
   vars:
+    veeam_appliance_release: "{{ veeam_appliance_version | string }}"
+    veeam_appliance_installer: "{{ veeam_appliance_installers[veeam_appliance_release] }}"
     veeam_appliance_variant: "{{ veeam_appliance_variants[veeam_appliance_type] }}"
     veeam_appliance_submenu: "{{ 'Single-Disk Deployment' if veeam_appliance_single_disk else veeam_appliance_variant.submenu }}"
     veeam_appliance_menuentry: >-
       {{ 'Install - fresh install, wipes everything on all devices' if veeam_appliance_single_disk else veeam_appliance_variant.menuentry }}
     veeam_appliance_kernel_suffix: "{{ ' inst.vsingledisk' if veeam_appliance_single_disk else '' }}"
-    veeam_appliance_asset: "{{ veeam_appliance_images[veeam_appliance_variant.source_asset] }}"
+    veeam_appliance_assets: "{{ veeam_appliance_images.get(veeam_appliance_release, veeam_appliance_images) }}"
+    veeam_appliance_asset: "{{ veeam_appliance_assets.get(veeam_appliance_variant.source_asset, {}) }}"
+    veeam_appliance_stock_iso: "{{ veeam_appliance_cache_dir }}/{{ veeam_appliance_asset.url | basename }}"
     veeam_appliance_proxmox_host: >-
       {{ virtual.proxmox.host if '.' in virtual.proxmox.host else virtual.proxmox.host ~ '.' ~ ansible_pri_domain }}
     veeam_appliance_iso_filename: "{{ inventory_hostname }}-bootstrap.iso"
-    veeam_appliance_iso_volume: "{{ veeam_appliance_iso_storage }}:iso/{{ veeam_appliance_iso_filename }}"
+    veeam_appliance_installer_filename: "{{ inventory_hostname }}-veeam-stock.iso"
+    veeam_appliance_iso_volumes:
+      ide2: "{{ veeam_appliance_iso_storage }}:iso/{{ veeam_appliance_iso_filename }}"
+      ide3: "{{ veeam_appliance_iso_storage }}:iso/{{ veeam_appliance_installer_filename }}"
     veeam_appliance_bootstrap: "{{ (veeam_appliance_bootstrap_credentials | default({})).get(inventory_hostname, {}) }}"
   block:
     - name: Find an existing VM before preparing installation media
@@ -91,7 +103,7 @@
     - name: Build media and create a new appliance
       when: veeam_appliance_existing.proxmox_vms | length == 0
       block:
-        - name: Prepare credential-bearing installation ISO
+        - name: Prepare unattended installation media
           ansible.builtin.include_tasks: prepare_iso.yml
 
         - name: Create the ISO-backed VM
@@ -115,5 +127,5 @@
         state: started
         timeout: 300
 
-    - name: Wait for deployment and remove credential-bearing installation media
+    - name: Wait for deployment and remove installation media
       ansible.builtin.include_tasks: complete_deployment.yml

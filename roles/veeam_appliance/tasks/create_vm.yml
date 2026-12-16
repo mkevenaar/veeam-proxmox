@@ -21,7 +21,7 @@
   loop_control:
     index_var: veeam_appliance_network_index
 
-- name: Create a VM with blank disks and the bootstrap ISO
+- name: Create a VM with blank disks and the installation media
   vars:
     veeam_appliance_vm_net:
       net0: >-
@@ -55,12 +55,14 @@
     scsihw: virtio-scsi-pci
     scsi:
       scsi0: "{{ virtual.proxmox.storage | default(proxmox_default.storage) }}:{{ virtual.proxmox.disk_gb }},format=raw"
-    ide:
-      ide2: "{{ veeam_appliance_iso_volume }},media=cdrom"
+    ide: >-
+      {{ {'ide2': veeam_appliance_iso_volumes.ide2 ~ ',media=cdrom'} |
+      combine({'ide3': veeam_appliance_iso_volumes.ide3 ~ ',media=cdrom'} if veeam_appliance_installer == 'cidata' else {}) }}
     net: "{{ veeam_appliance_vm_net | combine(veeam_appliance_extra_net | default({})) }}"
     tags: "{{ virtual.proxmox.tags }}"
-    # Blank scsi0 falls through to CD-ROM; after install it boots the disk.
-    boot: order=scsi0;ide2
+    # Try the system disk first so the first reboot starts the installed system.
+    # OVMF needs both CD-ROMs in the boot order so GRUB can read the CIDATA ISO.
+    boot: "order=scsi0;{{ 'ide3;ide2' if veeam_appliance_installer == 'cidata' else 'ide2' }}"
   register: veeam_appliance_created
 
 - name: Stop if the VM ID was claimed during ISO preparation

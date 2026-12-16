@@ -1,0 +1,48 @@
+---
+- name: Write the autoinstall and cloud-init files
+  vars:
+    veeam_appliance_autoinstall: >-
+      {{ {'install_mode': 'install'} | combine({'is_singledisk': veeam_appliance_single_disk | bool}
+      if veeam_appliance_type == 'lhr' else {}) }}
+  ansible.builtin.copy:
+    dest: "{{ veeam_appliance_workdir.path }}/{{ item.filename }}"
+    content: "{{ item.content }}"
+    mode: "0600"
+  loop:
+    - filename: "{{ veeam_appliance_variant.autoinstall_file }}"
+      content: "{{ veeam_appliance_autoinstall | to_json }}"
+    - filename: meta-data
+      content: "{{ {'instance-id': inventory_hostname, 'local-hostname': inventory_hostname} | to_nice_yaml }}"
+    - filename: network-config
+      content: "{{ lookup('ansible.builtin.template', 'cidata_network.j2') }}"
+    - filename: user-data
+      content: "{{ lookup('ansible.builtin.template', 'cidata_user_data.j2') }}"
+  no_log: true
+  diff: false
+
+- name: Build the cidata bootstrap ISO
+  ansible.builtin.command:
+    argv:
+      - xorriso
+      - -as
+      - mkisofs
+      - -output
+      - "{{ veeam_appliance_iso_filename }}"
+      - -volid
+      - cidata
+      - -joliet
+      - -rock
+      - "{{ veeam_appliance_variant.autoinstall_file }}"
+      - meta-data
+      - network-config
+      - user-data
+    chdir: "{{ veeam_appliance_workdir.path }}"
+  changed_when: true
+
+- name: Upload this VM's stock installer ISO to Proxmox storage
+  ansible.builtin.copy:
+    src: "{{ veeam_appliance_stock_iso }}"
+    dest: "{{ veeam_appliance_iso_directory }}/{{ veeam_appliance_installer_filename }}"
+    mode: "0600"
+  delegate_to: "{{ veeam_appliance_proxmox_host }}"
+  become: true

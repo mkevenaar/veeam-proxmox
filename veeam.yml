@@ -1,5 +1,5 @@
 ---
-- name: Deploy Veeam appliances from stock 13.1 ISOs
+- name: Deploy Veeam appliances from stock ISOs
   hosts: veeam_appliances
   gather_facts: false
   serial: 1
