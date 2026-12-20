@@ -4,14 +4,21 @@ veeam_appliance_proxmox_validate_certs: true
 # Storage ID and its directory must refer to the same ISO-capable storage.
 veeam_appliance_iso_storage: local
 veeam_appliance_iso_directory: /var/lib/vz/template/iso
-# An empty list preserves the stock ISO's time server.
+# An empty list keeps the appliance's default time servers.
 veeam_appliance_ntp_servers: []
-# Source URLs and SHA256 sums retained from the original deployment.
-# Only the original, unmodified ISO is cached; no ISO is distributed here.
+# Stock installer URLs and SHA256 sums by Veeam release.
 veeam_appliance_images:
-  vsa:
-    url: https://download2.veeam.com/VBR/v13/VeeamSoftwareAppliance_13.1.2.57_20261023.iso
-    checksum: C5A41B4E6EF2AC8282B43B3968009EEF88140C7664D40866945BDF95A425B369
-  via:
-    url: https://download2.veeam.com/VBR/v13/VeeamInfrastructureAppliance_13.1.2.57_20261023.iso
-    checksum: 4E5D3C8E4FC117D029DE24AAE32C18D29450387AE69C0C4F5DF1FB1CB97C7BC9
+  "13.1":
+    vsa:
+      url: https://download2.veeam.com/VBR/v13/VeeamSoftwareAppliance_13.1.2.57_20261023.iso
+      checksum: C5A41B4E6EF2AC8282B43B3968009EEF88140C7664D40866945BDF95A425B369
+    via:
+      url: https://download2.veeam.com/VBR/v13/VeeamInfrastructureAppliance_13.1.2.57_20261023.iso
+      checksum: 4E5D3C8E4FC117D029DE24AAE32C18D29450387AE69C0C4F5DF1FB1CB97C7BC9
+  "13.2":
+    vsa:
+      url: https://download2.veeam.com/VBR/v13/VeeamSoftwareAppliance_13.2.0.193_20261127.iso
+      checksum: E632B08F60EDC30329C3F1A0287E960C3060132D87177A77B301BFF5D158DC97
+    via:
+      url: https://download2.veeam.com/VBR/v13/VeeamInfrastructureAppliance_13.2.0.193_20261126.iso
+      checksum: 1CADEAF62DFBE233F0D4D2908E426257C2E0D8242DEB7C1C7FD19B991AA241D1

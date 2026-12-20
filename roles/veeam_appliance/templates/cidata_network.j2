@@ -1,0 +1,21 @@
+version: 2
+ethernets:
+  nic0:
+    match:
+      macaddress: {{ veeam_appliance_primary_mac | to_json }}
+    dhcp4: false
+    addresses:
+      - {{ virtual.proxmox.network.ip_config.ipv4 | ansible.utils.ipv4('host/prefix') | to_json }}
+    routes:
+      - to: 0.0.0.0/0
+        via: {{ virtual.proxmox.network.ip_config.gateway | default(proxmox_default.network.ip_config.gateway) | to_json }}
+    nameservers:
+      addresses: {{ virtual.proxmox.network.dns.servers | default(proxmox_default.network.dns.servers) | to_json }}
+{% for network in virtual.proxmox.additional_networks | default([]) %}
+  nic{{ loop.index }}:
+    match:
+      macaddress: {{ veeam_appliance_additional_macs[loop.index0] | to_json }}
+    dhcp4: false
+    addresses:
+      - {{ network.ip_config.ipv4 | ansible.utils.ipv4('host/prefix') | to_json }}
+{% endfor %}

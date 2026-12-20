@@ -1,0 +1,28 @@
+{% set ntp = {'runSync': true} %}
+{% if veeam_appliance_ntp_servers %}
+{% set ntp = ntp | combine({'servers': veeam_appliance_ntp_servers}) %}
+{% endif %}
+{% set settings = {
+  'veeamadmin': {
+    'password': veeam_appliance_bootstrap.veeamadmin_password,
+    'isMfaEnabled': true,
+    'mfaSecretKey': veeam_appliance_bootstrap.veeamadmin_mfa_secret_key,
+  },
+  'veeamso': {
+    'isEnabled': true,
+    'password': veeam_appliance_bootstrap.veeamso_password,
+    'isMfaEnabled': true,
+    'mfaSecretKey': veeam_appliance_bootstrap.veeamso_mfa_secret_key,
+    'recoveryToken': veeam_appliance_bootstrap.veeamso_recovery_token,
+  },
+  'ntp': ntp,
+} %}
+{% if veeam_appliance_type == 'lhr' %}
+{% set settings = settings | combine({'applianceRole': {'role': 'veeam-lhr'}}) %}
+{% endif %}
+#cloud-config
+write_files:
+  - path: /opt/veeam/hostmanager/veeamhostmanager-init.cfg
+    permissions: '0600'
+    content: |
+      {{ settings | to_nice_json(indent=2) | indent(6) }}

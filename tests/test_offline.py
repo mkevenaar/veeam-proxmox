@@ -108,6 +108,7 @@ class OfflineTests(unittest.TestCase):
             defaults_role = directory / "role_defaults"
             defaults_role.mkdir()
             (defaults_role / "defaults").symlink_to(ROLE / "defaults", target_is_directory=True)
+            (directory / "templates").symlink_to(ROLE / "templates", target_is_directory=True)
             output = directory / "result.json"
             play = [{
                 "name": "Offline regression test",
@@ -167,6 +168,18 @@ class OfflineTests(unittest.TestCase):
                 if key in source:
                     task[key] = source[key]
             tasks.append(task)
+        cidata = next(task for task in read_yaml(ROLE / "tasks" / "prepare_cidata.yml")
+                      if "ansible.builtin.copy" in task and "loop" in task)
+        tasks.append({
+            "name": "Render the production cidata files",
+            "vars": cidata["vars"],
+            "loop": cidata["loop"],
+            "when": "veeam_appliance_installer == 'cidata'",
+            "ansible.builtin.set_fact": {
+                "test_cidata_files": "{{ test_cidata_files | default({}) | combine({item.filename: item.content}) }}",
+            },
+            "no_log": True,
+        })
         tasks.append({
             "name": "Render the production templates and resolved module arguments",
             "ansible.builtin.set_fact": {
@@ -176,6 +189,8 @@ class OfflineTests(unittest.TestCase):
                     "mac": "{{ veeam_appliance_primary_mac }}",
                     "extra_macs": "{{ veeam_appliance_additional_macs }}",
                     "calls": "{{ test_module_calls }}",
+                    "asset": "{{ veeam_appliance_asset }}",
+                    "cidata": "{{ test_cidata_files | default({}) }}",
                 },
             },
         })
@@ -297,9 +312,110 @@ class OfflineTests(unittest.TestCase):
                     self.assert_module_contract(call)
                 create = next(call["args"] for call in result["calls"] if "scsi" in call["args"])
                 self.assertEqual(create["ide"], {"ide2": f"local:iso/{host}-bootstrap.iso,media=cdrom"})
+                self.assertEqual(create["boot"], "order=scsi0;ide2")
+                self.assertIn("_13.1.", result["asset"]["url"])
+                self.assertEqual(result["cidata"], {})
                 self.assertEqual(create["net"]["net0"], f"virtio={result['mac']},bridge=vmbr0,firewall=1")
                 disks = [call["args"] for call in result["calls"] if call["args"].get("disk", "").startswith("scsi")]
                 self.assertEqual(len(disks), 0 if host == HOSTS[2] else 1)
+
+    def test_13_2_cidata_selects_the_installation_and_configures_each_appliance(self):
+        password = 'Ci-Only1!Admin2!P"a\\ss'
+        custom_bootstrap = {
+            "veeam_appliance_ntp_servers": ["time.example.com"],
+            "veeam_appliance_bootstrap": {**DUMMY_BOOTSTRAP, "veeamadmin_password": password},
+        }
+        virtual = read_yaml(ROOT / "inventory" / "host_vars" / f"{HOSTS[2]}.yml")["virtual"]
+        virtual["proxmox"].update({
+            "additional_disks": [{"size_gb": 128}],
+            "additional_networks": [{"bridge": "vmbr1", "ip_config": {"ipv4": "198.51.100.10/255.255.255.128"}}],
+        })
+        for host, autoinstall, single_disk, overrides in (
+            (HOSTS[0], "vbr", None, custom_bootstrap),
+            (HOSTS[1], "em", None, {}),
+            (HOSTS[2], "proxy", True, {}),
+            (HOSTS[2], "proxy", False, {"virtual": virtual, "veeam_appliance_single_disk": False}),
+        ):
+            with self.subTest(host=host, single_disk=single_disk):
+                result = self.render(host, {"veeam_appliance_version": "13.2", **overrides})
+                asset = "Infrastructure" if host == HOSTS[2] else "Software"
+                self.assertIn(f"Veeam{asset}Appliance_13.2.0.193_", result["asset"]["url"])
+                for call in result["calls"]:
+                    self.assert_module_contract(call)
+                create = next(call["args"] for call in result["calls"] if "scsi" in call["args"])
+                self.assertEqual(create["boot"], "order=scsi0;ide3;ide2")
+                self.assertEqual(create["ide"], {
+                    "ide2": f"local:iso/{host}-bootstrap.iso,media=cdrom",
+                    "ide3": f"local:iso/{host}-veeam-stock.iso,media=cdrom",
+                })
+                cidata = result["cidata"]
+                filename = f"veeam-{autoinstall}-autoinstall.json"
+                self.assertEqual(set(cidata), {filename, "meta-data", "network-config", "user-data"})
+                install_settings = {"install_mode": "install"}
+                if single_disk is not None:
+                    install_settings["is_singledisk"] = single_disk
+                self.assertEqual(json.loads(cidata[filename]), install_settings)
+                self.assertEqual(yaml.safe_load(cidata["meta-data"]), {"instance-id": host, "local-hostname": host})
+                network = yaml.safe_load(cidata["network-config"])
+                primary = network["ethernets"]["nic0"]
+                self.assertEqual(network["version"], 2)
+                self.assertEqual(primary["match"]["macaddress"], result["mac"])
+                self.assertEqual(primary["addresses"], [f"192.0.2.{101 + HOSTS.index(host)}/24"])
+                self.assertEqual(primary["routes"], [{"to": "0.0.0.0/0", "via": "192.0.2.1"}])
+                self.assertEqual(primary["nameservers"], {"addresses": ["192.0.2.53"]})
+                if single_disk is False:
+                    self.assertEqual(network["ethernets"]["nic1"], {
+                        "match": {"macaddress": result["extra_macs"][0]},
+                        "dhcp4": False,
+                        "addresses": ["198.51.100.10/25"],
+                    })
+                self.assertTrue(cidata["user-data"].startswith("#cloud-config\n"))
+                answer = yaml.safe_load(cidata["user-data"])["write_files"][0]
+                self.assertEqual(answer["path"], "/opt/veeam/hostmanager/veeamhostmanager-init.cfg")
+                self.assertEqual(answer["permissions"], "0600")
+                settings = json.loads(answer["content"])
+                admin_password = password if host == HOSTS[0] else DUMMY_BOOTSTRAP["veeamadmin_password"]
+                self.assertEqual(settings["veeamadmin"]["password"], admin_password)
+                self.assertEqual(settings["veeamso"]["recoveryToken"], DUMMY_BOOTSTRAP["veeamso_recovery_token"])
+                expected_ntp = {"runSync": True}
+                if host == HOSTS[0]:
+                    expected_ntp["servers"] = ["time.example.com"]
+                self.assertEqual(settings["ntp"], expected_ntp)
+                self.assertEqual(settings.get("applianceRole"), {"role": "veeam-lhr"} if host == HOSTS[2] else None)
+
+    def test_version_selection_validates_iso_sources_and_accepts_flat_overrides(self):
+        self.run_play(validation_tasks("main.yml"), overrides={"veeam_appliance_version": "13.9"},
+                      failure="Validate the requested Veeam release")
+        tasks = validation_tasks("prepare_iso.yml")
+        inventory = read_yaml(ROOT / "inventory" / "group_vars" / "veeam_appliances.yml")
+        old_images = inventory["veeam_appliance_images"]["13.1"]
+        self.run_play(tasks, overrides={"veeam_appliance_images": old_images})
+        self.run_play(tasks, overrides={"veeam_appliance_version": "13.2", "veeam_appliance_images": old_images},
+                      failure="Validate the selected image source")
+
+    def test_media_cleanup_handles_reruns_and_requires_confirmed_ejection(self):
+        cleanup = read_yaml(ROLE / "tasks" / "complete_deployment.yml")
+        eject = next(task for task in cleanup if "community.proxmox.proxmox_disk" in task)
+        verify = next(task for task in cleanup if task["name"] == "Require confirmed ISO ejection before deleting installation media")
+        capture = {
+            "name": "Record drives the production task would eject",
+            "ansible.builtin.set_fact": {"test_result": "{{ (test_result | default([])) + [item.key] }}"},
+            "loop": eject["loop"],
+            "when": eject["when"],
+        }
+        # A previous 13.2 deployment may still need cleanup after the host's selector changes.
+        stock = f"local:iso/{HOSTS[0]}-veeam-stock.iso,media=cdrom"
+        unrelated = "local:iso/diagnostics.iso,media=cdrom"
+        for attached, expected in ((stock, ["ide3"]), (unrelated, {})):
+            with self.subTest(attached=attached):
+                result = self.run_play([capture, verify], overrides={
+                    "veeam_appliance_media_before": {"proxmox_vms": [{"config": {"ide3": attached}}]},
+                    "veeam_appliance_media_after": {"proxmox_vms": [{"config": {"ide3": unrelated}}]},
+                })
+                self.assertEqual(result, expected)
+        self.run_play([verify], overrides={
+            "veeam_appliance_media_after": {"proxmox_vms": [{"config": {"ide3": stock}}]},
+        }, failure=verify["name"])
 
     def test_optional_networks_disks_and_overrides(self):
         virtual = read_yaml(ROOT / "inventory" / "host_vars" / f"{HOSTS[0]}.yml")["virtual"]
@@ -373,7 +489,7 @@ class OfflineTests(unittest.TestCase):
 
     def test_stock_ntp_fallback_and_override(self):
         keys = {"veeam_appliance_stock_ntp", "veeam_appliance_effective_ntp_servers"}
-        tasks = [task for task in read_yaml(ROLE / "tasks" / "prepare_iso.yml")
+        tasks = [task for task in read_yaml(ROLE / "tasks" / "prepare_kickstart.yml")
                  if keys.intersection(task.get("ansible.builtin.set_fact", {}))]
         self.assertEqual(len(tasks), 2)
         tasks.append({
